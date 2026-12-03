@@ -8,7 +8,7 @@ import Accommodations from "./Accommodations";
 import TripPlanner from "./TripPlanner";
 import GalleMap from "./GalleMap";
 
-const API_BASE = "http://localhost:5000/api";
+const API_BASE = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
 
 // Direct Wikimedia Special:FilePath Real Photos (Always resolves to real Sri Lankan place photo)
 const REAL_GALLE_PLACE_PHOTOS = {
