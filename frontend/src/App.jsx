@@ -7,10 +7,10 @@ import AttractionDetails from "./AttractionDetails";
 import Accommodations from "./Accommodations";
 import TripPlanner from "./TripPlanner";
 import GalleMap from "./GalleMap";
+import { AuthModal, BookingModal, AdminDashboardModal } from "./AuthAndAdminModals";
 
 const API_BASE = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
 
-// Direct Wikimedia Special:FilePath Real Photos (Always resolves to real Sri Lankan place photo)
 const REAL_GALLE_PLACE_PHOTOS = {
   "Galle Dutch Fort":
     "https://commons.wikimedia.org/wiki/Special:FilePath/Gallefort%20Aerial%20view.jpg?width=1000",
@@ -107,21 +107,16 @@ function getMatchedRealPhoto(name, category = "Cultural", index = 0) {
 
   const lower = name.toLowerCase();
   for (const [key, url] of Object.entries(REAL_GALLE_PLACE_PHOTOS)) {
-    if (
-      lower.includes(key.toLowerCase()) ||
-      key.toLowerCase().includes(lower)
-    ) {
+    if (lower.includes(key.toLowerCase()) || key.toLowerCase().includes(lower)) {
       return url;
     }
   }
 
   const gallery =
-    CATEGORY_REAL_GALLE_GALLERY[category] ||
-    CATEGORY_REAL_GALLE_GALLERY.Cultural;
+    CATEGORY_REAL_GALLE_GALLERY[category] || CATEGORY_REAL_GALLE_GALLERY.Cultural;
   return gallery[index % gallery.length];
 }
 
-// Fetch real photo from Wikipedia or Wikimedia Commons Search API
 async function fetchLiveWikimediaPhoto(placeName, category = "Cultural", idx = 0) {
   const direct = getMatchedRealPhoto(placeName, category, idx);
   if (REAL_GALLE_PLACE_PHOTOS[placeName]) {
@@ -129,22 +124,17 @@ async function fetchLiveWikimediaPhoto(placeName, category = "Cultural", idx = 0
   }
 
   try {
-    // 1. Try Wikipedia REST summary first
     const wikiRes = await fetch(
-      `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(
-        placeName
-      )}`
+      `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(placeName)}`
     );
     if (wikiRes.ok) {
       const wikiData = await wikiRes.json();
-      const wikiImg =
-        wikiData.originalimage?.source || wikiData.thumbnail?.source;
+      const wikiImg = wikiData.originalimage?.source || wikiData.thumbnail?.source;
       if (wikiImg) {
         return { image: wikiImg, description: wikiData.extract || null };
       }
     }
 
-    // 2. Try Wikimedia Commons real photo search for the place in Sri Lanka
     const commonsUrl = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(
       placeName + " Sri Lanka"
     )}&gsrnamespace=6&gsrlimit=1&prop=imageinfo&iiprop=url&iiurlwidth=900&format=json&origin=*`;
@@ -158,7 +148,7 @@ async function fetchLiveWikimediaPhoto(placeName, category = "Cultural", idx = 0
       }
     }
   } catch {
-    // Fallback to verified Galle Wikimedia photo
+    // Fallback
   }
 
   return { image: direct, description: null };
@@ -168,7 +158,7 @@ function attachRealPhotosToPlaces(list) {
   return list.map((item, idx) => ({
     ...item,
     id: item._id || item.id,
-    image: getMatchedRealPhoto(item.name, item.category, idx),
+    image: item.image || getMatchedRealPhoto(item.name, item.category, idx),
   }));
 }
 
@@ -179,8 +169,7 @@ function attachRealPhotosToStays(list) {
     category: "Accommodation",
     isAccommodation: true,
     duration: "Overnight Stay",
-    fee:
-      stay.priceDisplay || `LKR ${stay.pricePerNight?.toLocaleString()} / night`,
+    fee: stay.priceDisplay || `LKR ${stay.pricePerNight?.toLocaleString()} / night`,
     image:
       stay.image && stay.image.startsWith("http")
         ? stay.image
@@ -189,6 +178,16 @@ function attachRealPhotosToStays(list) {
 }
 
 function App() {
+  // User Authentication State
+  const [user, setUser] = useState(() => {
+    const saved = localStorage.getItem("smartTravelUser");
+    return saved ? JSON.parse(saved) : null;
+  });
+  const [isAuthOpen, setIsAuthOpen] = useState(false);
+  const [isAdminOpen, setIsAdminOpen] = useState(false);
+  const [bookingStay, setBookingStay] = useState(null);
+  const [bookings, setBookings] = useState([]);
+
   const [dbDestinations, setDbDestinations] = useState(() =>
     attachRealPhotosToPlaces(fallbackDestinations)
   );
@@ -229,12 +228,28 @@ function App() {
 
   const showToast = (message, type = "info") => {
     setToast({ message, type });
-    setTimeout(() => {
-      setToast(null);
-    }, 3200);
+    setTimeout(() => setToast(null), 3200);
   };
 
-  // 1. Load ALL Visiting Places in Galle Area from OpenStreetMap Overpass API + Real Photos
+  const handleAuthSuccess = (userData) => {
+    setUser(userData);
+    localStorage.setItem("smartTravelUser", JSON.stringify(userData));
+    if (userData.wishlist) setFavorites(userData.wishlist);
+    showToast(
+      `👋 Welcome, ${userData.name}! (${userData.role === "admin" ? "Admin Mode" : "Tourist Account"})`,
+      "success"
+    );
+  };
+
+  const handleLogout = () => {
+    setUser(null);
+    localStorage.removeItem("smartTravelUser");
+    setSavedPlans([]);
+    setBookings([]);
+    showToast("Logged out successfully", "info");
+  };
+
+  // Load All Galle Map Places
   const fetchAllGalleMapPlaces = useCallback(async () => {
     setIsLoadingMapPlaces(true);
     try {
@@ -296,9 +311,7 @@ function App() {
         }
 
         const area =
-          tags["addr:suburb"] ||
-          tags["addr:city"] ||
-          "Galle District, Sri Lanka";
+          tags["addr:suburb"] || tags["addr:city"] || "Galle District, Sri Lanka";
 
         rawPlaces.push({
           id: `osm-place-${el.id}`,
@@ -322,7 +335,6 @@ function App() {
         });
       });
 
-      // Enrich first 30 map places with live Wikimedia/Wikipedia real photos
       const enrichedMapPlaces = await Promise.all(
         rawPlaces.slice(0, 45).map(async (p, idx) => {
           if (idx < 25) {
@@ -348,7 +360,7 @@ function App() {
     }
   }, []);
 
-  // 2. Load ALL Hotels, Cabanas, Villas & Guesthouses in Galle Area from OpenStreetMap Overpass API
+  // Load All Galle Map Stays
   const fetchAllGalleMapStays = useCallback(async () => {
     setIsLoadingMapStays(true);
     try {
@@ -426,10 +438,6 @@ function App() {
           amenities.push("Wi-Fi", "Parking", "Local Hospitality");
         }
 
-        const stars = tags.stars ? `${tags.stars}.0 ★` : "4.5 ★";
-        const phone = tags.phone || tags["contact:phone"] || null;
-        const website = tags.website || tags["contact:website"] || null;
-
         parsedStays.push({
           id: `osm-stay-${el.id}`,
           name,
@@ -440,19 +448,14 @@ function App() {
           location: area,
           description:
             tags.description ||
-            `${stayType} located in ${area}. Loaded directly from Galle live map with GPS coordinates (${Number(
-              lat
-            ).toFixed(4)}, ${Number(lng).toFixed(4)}).`,
+            `${stayType} located in ${area}. Loaded directly from Galle live map.`,
           pricePerNight: estPrice,
           priceDisplay: `Est. LKR ${estPrice.toLocaleString()} / night`,
-          rating: stars,
-          phone,
-          website,
+          rating: tags.stars ? `${tags.stars}.0 ★` : "4.5 ★",
           amenities,
           lat: Number(lat),
           lng: Number(lng),
-          image:
-            tags.image || REAL_STAY_PHOTOS[idx % REAL_STAY_PHOTOS.length],
+          image: tags.image || REAL_STAY_PHOTOS[idx % REAL_STAY_PHOTOS.length],
         });
       });
 
@@ -464,54 +467,61 @@ function App() {
     }
   }, []);
 
-  // Load MongoDB Data + Enrich with Real Wikimedia Photos + Load Galle Map Data
-  useEffect(() => {
-    async function loadFromBackend() {
-      try {
-        const [destRes, stayRes, planRes] = await Promise.all([
-          fetch(`${API_BASE}/destinations`),
-          fetch(`${API_BASE}/accommodations`),
-          fetch(`${API_BASE}/plans`),
-        ]);
-
-        if (destRes.ok) {
-          const destData = await destRes.json();
-          if (destData.length > 0) {
-            const enrichedPlaces = await Promise.all(
-              attachRealPhotosToPlaces(destData).map(async (p, idx) => {
-                const media = await fetchLiveWikimediaPhoto(
-                  p.name,
-                  p.category,
-                  idx
-                );
-                return { ...p, image: media.image };
-              })
-            );
-            setDbDestinations(enrichedPlaces);
-          }
-        }
-
-        if (stayRes.ok) {
-          const stayData = await stayRes.json();
-          if (stayData.length > 0) {
-            setDbAccommodations(attachRealPhotosToStays(stayData));
-          }
-        }
-
-        if (planRes.ok) {
-          const planData = await planRes.json();
-          setSavedPlans(planData.map((p) => ({ ...p, id: p._id || p.id })));
-        }
-
-        setBackendConnected(true);
-      } catch {
-        setBackendConnected(false);
-        const localSaved = localStorage.getItem("smartTravelPlans");
-        if (localSaved) setSavedPlans(JSON.parse(localSaved));
+  const loadFromBackend = useCallback(async () => {
+    try {
+      const headers = user?.token ? { Authorization: `Bearer ${user.token}` } : {};
+      const requests = [
+        fetch(`${API_BASE}/destinations`),
+        fetch(`${API_BASE}/accommodations`),
+      ];
+      if (user?.token) {
+        requests.push(fetch(`${API_BASE}/plans`, { headers }));
+        requests.push(fetch(`${API_BASE}/bookings`, { headers }));
       }
-    }
 
+      const [destRes, stayRes, planRes, bookRes] = await Promise.all(requests);
+
+      if (destRes?.ok) {
+        const destData = await destRes.json();
+        if (destData.length > 0) {
+          const enrichedPlaces = await Promise.all(
+            attachRealPhotosToPlaces(destData).map(async (p, idx) => {
+              const media = await fetchLiveWikimediaPhoto(p.name, p.category, idx);
+              return { ...p, image: p.image || media.image };
+            })
+          );
+          setDbDestinations(enrichedPlaces);
+        }
+      }
+
+      if (stayRes?.ok) {
+        const stayData = await stayRes.json();
+        if (stayData.length > 0) {
+          setDbAccommodations(attachRealPhotosToStays(stayData));
+        }
+      }
+
+      if (planRes?.ok) {
+        const planData = await planRes.json();
+        setSavedPlans(planData.map((p) => ({ ...p, id: p._id || p.id })));
+      }
+
+      if (bookRes?.ok) {
+        const bookData = await bookRes.json();
+        setBookings(bookData);
+      }
+
+      setBackendConnected(true);
+    } catch {
+      setBackendConnected(false);
+    }
+  }, [user]);
+
+  useEffect(() => {
     loadFromBackend();
+  }, [loadFromBackend]);
+
+  useEffect(() => {
     fetchAllGalleMapPlaces();
     fetchAllGalleMapStays();
   }, [fetchAllGalleMapPlaces, fetchAllGalleMapStays]);
@@ -629,40 +639,25 @@ function App() {
             });
           } else {
             let detectedCat = "Cultural";
-            if (
-              lower.includes("beach") ||
-              lower.includes("bay") ||
-              lower.includes("reef")
-            ) {
+            if (lower.includes("beach") || lower.includes("bay") || lower.includes("reef")) {
               detectedCat = "Beach";
-            } else if (
-              lower.includes("surf") ||
-              lower.includes("dive") ||
-              lower.includes("adventure")
-            ) {
+            } else if (lower.includes("surf") || lower.includes("dive")) {
               detectedCat = "Adventure";
             } else if (
               lower.includes("fort") ||
               lower.includes("church") ||
-              lower.includes("museum") ||
-              lower.includes("monument")
+              lower.includes("museum")
             ) {
               detectedCat = "Historical";
             } else if (
               lower.includes("forest") ||
               lower.includes("lake") ||
-              lower.includes("park") ||
-              lower.includes("falls") ||
-              lower.includes("island")
+              lower.includes("park")
             ) {
               detectedCat = "Nature";
             }
 
-            const media = await fetchLiveWikimediaPhoto(
-              rawName,
-              detectedCat,
-              idx
-            );
+            const media = await fetchLiveWikimediaPhoto(rawName, detectedCat, idx);
 
             mappedPlaces.push({
               id: `live-place-${item.place_id || idx}`,
@@ -691,14 +686,6 @@ function App() {
 
       setLiveSearchedPlaces(mappedPlaces);
       setLiveSearchedStays(mappedStays);
-
-      const totalFound = mappedPlaces.length + mappedStays.length;
-      if (totalFound > 0) {
-        showToast(
-          `🔍 Found ${totalFound} live results for "${query}"!`,
-          "success"
-        );
-      }
     } catch (err) {
       console.error("Search error:", err);
     } finally {
@@ -711,14 +698,28 @@ function App() {
     executePlaceSearch();
   };
 
-  const toggleFavorite = (e, id, name) => {
+  const toggleFavorite = async (e, id, name) => {
     e.stopPropagation();
-    if (favorites.includes(id)) {
+    const isAlreadyFav = favorites.includes(id);
+
+    if (isAlreadyFav) {
       setFavorites((prev) => prev.filter((item) => item !== id));
       showToast(`Removed ${name} from favorites`, "info");
     } else {
       setFavorites((prev) => [...prev, id]);
-      showToast(`❤️ Saved ${name} to your favorites!`, "success");
+      showToast(`❤️ Saved ${name} to your wishlist!`, "success");
+    }
+
+    // Sync with MongoDB if logged in and it's a MongoDB ObjectId
+    if (user?.token && String(id).length === 24) {
+      try {
+        await fetch(`${API_BASE}/auth/wishlist/${id}`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${user.token}` },
+        });
+      } catch {
+        // Ignore
+      }
     }
   };
 
@@ -754,6 +755,11 @@ function App() {
   };
 
   const handleSavePlan = async () => {
+    if (!user?.token) {
+      showToast("🔐 Please Sign In to save plans to your account!", "info");
+      setIsAuthOpen(true);
+      return;
+    }
     if (activeItinerary.length === 0) {
       showToast("⚠️ Please generate an itinerary first before saving!", "info");
       return;
@@ -774,53 +780,48 @@ function App() {
     try {
       const res = await fetch(`${API_BASE}/plans`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${user.token}`,
+        },
         body: JSON.stringify(payload),
       });
 
       if (res.ok) {
         const saved = await res.json();
         setSavedPlans((prev) => [{ ...saved, id: saved._id }, ...prev]);
-        showToast(`💾 "${planName}" saved to MongoDB Database!`, "success");
-        return;
+        showToast(`💾 "${planName}" saved to your account!`, "success");
       }
     } catch {
-      // Fallback
+      showToast("❌ Could not save plan", "info");
     }
-
-    const localPlan = { ...payload, id: Date.now() };
-    setSavedPlans((prev) => [localPlan, ...prev]);
-    showToast(`💾 "${planName}" saved locally!`, "success");
   };
 
   const handleEditOrLoadPlan = (plan) => {
     setCustomTrip(plan.stops);
     setActiveItinerary(plan.stops);
     if (plan.selectedStay) setSelectedStay(plan.selectedStay);
-    showToast(
-      `✏️ Loaded "${plan.name}" into Trip Planner & Route Map for editing!`,
-      "success"
-    );
+    showToast(`✏️ Loaded "${plan.name}" into Trip Planner!`, "success");
     document.getElementById("planner")?.scrollIntoView({ behavior: "smooth" });
   };
 
   const handleDeletePlan = async (id) => {
     try {
-      await fetch(`${API_BASE}/plans/${id}`, { method: "DELETE" });
+      await fetch(`${API_BASE}/plans/${id}`, {
+        method: "DELETE",
+        headers: user?.token ? { Authorization: `Bearer ${user.token}` } : {},
+      });
     } catch {
       // Ignore
     }
     setSavedPlans((prev) => prev.filter((plan) => plan.id !== id));
-    showToast(`🗑️ Travel plan deleted from database`, "info");
+    showToast(`🗑️ Travel plan deleted`, "info");
   };
 
-  // Deduplicated Visiting Places (MongoDB Curated + Live Galle Map Attractions + Search)
   const placeMap = new Map();
   [...dbDestinations, ...mapGallePlaces, ...liveSearchedPlaces].forEach((p) => {
     const key = p.name.trim().toLowerCase();
-    if (!placeMap.has(key)) {
-      placeMap.set(key, p);
-    }
+    if (!placeMap.has(key)) placeMap.set(key, p);
   });
   const visitingPlacesList = Array.from(placeMap.values());
 
@@ -842,13 +843,10 @@ function App() {
     return matchesSearch && matchesCategory;
   });
 
-  // Deduplicated Accommodations (MongoDB + Live Galle Map Stays + Search)
   const stayMap = new Map();
   [...dbAccommodations, ...mapGalleStays, ...liveSearchedStays].forEach((s) => {
     const key = s.name.trim().toLowerCase();
-    if (!stayMap.has(key)) {
-      stayMap.set(key, s);
-    }
+    if (!stayMap.has(key)) stayMap.set(key, s);
   });
   const allAccommodationsList = Array.from(stayMap.values());
 
@@ -872,6 +870,37 @@ function App() {
         </div>
       )}
 
+      {/* Auth, Booking & Admin Modals */}
+      <AuthModal
+        isOpen={isAuthOpen}
+        onClose={() => setIsAuthOpen(false)}
+        onAuthSuccess={handleAuthSuccess}
+        apiBase={API_BASE}
+      />
+
+      <BookingModal
+        stay={bookingStay}
+        user={user}
+        onClose={() => setBookingStay(null)}
+        onBookingCreated={() => {
+          showToast("🎉 Booking inquiry sent! Check your bookings below.", "success");
+          loadFromBackend();
+        }}
+        apiBase={API_BASE}
+      />
+
+      <AdminDashboardModal
+        isOpen={isAdminOpen}
+        onClose={() => setIsAdminOpen(false)}
+        user={user}
+        apiBase={API_BASE}
+        destinations={dbDestinations}
+        accommodations={dbAccommodations}
+        bookings={bookings}
+        onDataUpdated={loadFromBackend}
+        showToast={showToast}
+      />
+
       {/* Navigation Bar */}
       <nav className="navbar dark-glass-nav">
         <a href="#home" className="logo">
@@ -881,10 +910,10 @@ function App() {
 
         <div className="nav-links">
           <a href="#home" className="active">Home</a>
-          <a href="#explore">Visiting Places ({visitingPlacesList.length})</a>
-          <a href="#stays">Accommodations ({allAccommodationsList.length})</a>
-          <a href="#planner">Trip Planner</a>
-          <a href="#map">Route Map</a>
+          <a href="#explore">Places ({visitingPlacesList.length})</a>
+          <a href="#stays">Stays ({allAccommodationsList.length})</a>
+          <a href="#planner">Planner</a>
+          <a href="#map">Map</a>
           <a href="#saved">Saved ({savedPlans.length})</a>
         </div>
 
@@ -893,22 +922,50 @@ function App() {
             type="button"
             className={`theme-toggle-btn ${darkMode ? "is-dark" : ""}`}
             onClick={toggleDarkMode}
-            title={darkMode ? "Switch to Light Mode" : "Switch to Cyber Dark Mode"}
+            title={darkMode ? "Switch to Light Mode" : "Switch to Dark Mode"}
           >
             <span className="toggle-track">
               <span className="toggle-thumb">{darkMode ? "🌙" : "☀️"}</span>
             </span>
-            <span className="toggle-label">{darkMode ? "Dark" : "Light"}</span>
           </button>
 
-          <span className="nav-fav-pill" title="Favorite Places">
-            ❤️ {favorites.length}
-          </span>
-          <a href="#planner" className="signup-btn">Plan Trip</a>
+          {user?.role === "admin" && (
+            <button
+              type="button"
+              onClick={() => setIsAdminOpen(true)}
+              className="signup-btn"
+              style={{ background: "#7c3aed", border: "none", cursor: "pointer" }}
+            >
+              🛡️ Admin Panel
+            </button>
+          )}
+
+          {user ? (
+            <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+              <span className="nav-fav-pill">👤 {user.name.split(" ")[0]}</span>
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="signup-btn"
+                style={{ background: "#ef4444", border: "none", cursor: "pointer" }}
+              >
+                Logout
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setIsAuthOpen(true)}
+              className="signup-btn"
+              style={{ border: "none", cursor: "pointer" }}
+            >
+              Sign In
+            </button>
+          )}
         </div>
       </nav>
 
-      {/* Auto-Playing Hero Slider with Real Galle Photos */}
+      {/* Auto-Playing Hero Slider */}
       <HeroSlider
         destinations={dbDestinations}
         onExplorePlace={setSelectedPlace}
@@ -920,20 +977,16 @@ function App() {
         <div className="search-heading">
           <span className="section-label">
             {backendConnected
-              ? "🟢 MONGODB ATLAS + LIVE GALLE MAP CONNECTED"
+              ? "🟢 MONGODB ATLAS + JWT AUTHENTICATED CLOUD"
               : "GALLE PILOT & LIVE MAP SEARCH"}
           </span>
           <h2>Where do you want to go?</h2>
           <p>
-            Search visiting places or live map accommodations across Galle and
-            Sri Lanka.
+            Search visiting places or live map accommodations across Galle and Sri Lanka.
           </p>
         </div>
 
-        <div
-          className="category-list"
-          style={{ justifyContent: "center", marginBottom: "16px" }}
-        >
+        <div className="category-list" style={{ justifyContent: "center", marginBottom: "16px" }}>
           {[
             { id: "visiting", label: "📍 Search Visiting Places" },
             { id: "accommodation", label: "🏨 Search Accommodations" },
@@ -941,9 +994,7 @@ function App() {
             <button
               key={tab.id}
               type="button"
-              className={
-                searchScope === tab.id ? "category active-category" : "category"
-              }
+              className={searchScope === tab.id ? "category active-category" : "category"}
               onClick={() => setSearchScope(tab.id)}
             >
               {tab.label}
@@ -972,27 +1023,9 @@ function App() {
                   }
                 }}
               />
-              {search && (
-                <button
-                  type="button"
-                  className="clear-search-x"
-                  onClick={() => {
-                    setSearch("");
-                    setLiveSearchedPlaces([]);
-                    setLiveSearchedStays([]);
-                    setSuggestions([]);
-                  }}
-                >
-                  ✕
-                </button>
-              )}
             </div>
 
-            <button
-              type="submit"
-              className="search-btn"
-              disabled={isSearchingLive}
-            >
+            <button type="submit" className="search-btn" disabled={isSearchingLive}>
               {isSearchingLive ? "Searching..." : "Search"}
             </button>
           </form>
@@ -1011,9 +1044,7 @@ function App() {
                       executePlaceSearch(title);
                     }}
                   >
-                    <span>
-                      {searchScope === "accommodation" ? "🏨" : "📍"}
-                    </span>
+                    <span>{searchScope === "accommodation" ? "🏨" : "📍"}</span>
                     <div>
                       <strong>{title}</strong>
                       <small>{item.display_name}</small>
@@ -1024,91 +1055,38 @@ function App() {
             </div>
           )}
         </div>
-
-        <div className="quick-stats-strip">
-          <div className="stat-pill">
-            <span className="stat-icon">🇱🇰</span>
-            <div>
-              <strong>Galle Pilot Area</strong>
-              <small>Expandable Nationwide</small>
-            </div>
-          </div>
-
-          <div className="stat-pill">
-            <span className="stat-icon">🧭</span>
-            <div>
-              <strong>Smart Itinerary</strong>
-              <small>Distance & Time Ordered</small>
-            </div>
-          </div>
-
-          <div className="stat-pill">
-            <span className="stat-icon">💰</span>
-            <div>
-              <strong>Budget Estimator</strong>
-              <small>Itemized LKR Breakdown</small>
-            </div>
-          </div>
-
-          <div className="stat-pill">
-            <span className="stat-icon">🌦️</span>
-            <div>
-              <strong>Weather-Aware</strong>
-              <small>Indoor Rain Alternatives</small>
-            </div>
-          </div>
-        </div>
       </section>
 
-      {/* SECTION 01: VISITING PLACES ONLY (Loaded from Galle Map + MongoDB + Real Wikimedia Photos) */}
+      {/* SECTION 01: VISITING PLACES */}
       <section className="destinations-section" id="explore">
         <div className="section-top">
           <div>
-            <span className="section-label">
-              01 • LIVE MAP VISITING PLACES • GALLE DISTRICT
-            </span>
-            <h2>
-              {search && searchScope === "visiting"
-                ? `Visiting Places for "${search}"`
-                : "Galle Visiting Places & Attractions"}
-            </h2>
+            <span className="section-label">01 • LIVE MAP VISITING PLACES • GALLE DISTRICT</span>
+            <h2>Galle Visiting Places & Attractions</h2>
             <p>
-              Historical forts, beaches, temples, museums, and viewpoints
-              loaded from Galle live map & database with real photos.
+              Historical forts, beaches, temples, museums, and viewpoints loaded from Galle live map & database.
             </p>
           </div>
           <span className="destination-count">
-            {isLoadingMapPlaces
-              ? "Loading Map Places..."
-              : `${filteredVisitingPlaces.length} Visiting Places`}
+            {isLoadingMapPlaces ? "Loading Map Places..." : `${filteredVisitingPlaces.length} Visiting Places`}
           </span>
         </div>
 
         <div className="category-list">
-          {[
-            "All",
-            "Historical",
-            "Beach",
-            "Cultural",
-            "Nature",
-            "Adventure",
-            "Favorites",
-          ].map((item) => (
-            <button
-              key={item}
-              className={
-                category === item ? "category active-category" : "category"
-              }
-              onClick={() => {
-                setCategory(item);
-                setVisiblePlacesCount(18);
-              }}
-            >
-              {item === "Favorites"
-                ? `❤️ Favorites (${favorites.length})`
-                : item}
-            </button>
-          ))}
+          {["All", "Historical", "Beach", "Cultural", "Nature", "Adventure", "Favorites"].map(
+            (item) => (
+              <button
+                key={item}
+                className={category === item ? "category active-category" : "category"}
+                onClick={() => {
+                  setCategory(item);
+                  setVisiblePlacesCount(18);
+                }}
+              >
+                {item === "Favorites" ? `❤️ Favorites (${favorites.length})` : item}
+              </button>
+            )
+          )}
         </div>
 
         <div className="destination-grid">
@@ -1172,28 +1150,13 @@ function App() {
               style={{ width: "auto", padding: "12px 28px" }}
               onClick={() => setVisiblePlacesCount((prev) => prev + 18)}
             >
-              Load More Visiting Places (
-              {filteredVisitingPlaces.length - visiblePlacesCount} remaining)
-            </button>
-          </div>
-        )}
-
-        {filteredVisitingPlaces.length === 0 && !isSearchingLive && (
-          <div className="no-results">
-            <p>No instant match in saved visiting places for "{search}".</p>
-            <button
-              type="button"
-              className="generate-btn"
-              style={{ width: "auto", marginTop: "12px" }}
-              onClick={() => executePlaceSearch()}
-            >
-              🔍 Search "{search}" Live Across Sri Lanka
+              Load More Visiting Places ({filteredVisitingPlaces.length - visiblePlacesCount} remaining)
             </button>
           </div>
         )}
       </section>
 
-      {/* SECTION 02: ACCOMMODATIONS ONLY */}
+      {/* SECTION 02: ACCOMMODATIONS + QUICK BOOKING BAR */}
       <Accommodations
         accommodations={allAccommodationsList}
         selectedStay={selectedStay}
@@ -1202,7 +1165,42 @@ function App() {
         onRefreshMapStays={fetchAllGalleMapStays}
       />
 
-      {/* SECTION 03: PERSONALIZED TRIP PLANNER & BUDGET ESTIMATOR */}
+      {/* DB Verified Quick Booking Strip */}
+      {dbAccommodations.length > 0 && (
+        <section style={{ maxWidth: "1200px", margin: "0 auto 40px", padding: "0 20px" }}>
+          <div
+            style={{
+              padding: "20px",
+              borderRadius: "16px",
+              background: "rgba(2, 132, 199, 0.08)",
+              border: "1px solid rgba(2, 132, 199, 0.25)",
+            }}
+          >
+            <h3 style={{ marginTop: 0 }}>🏨 Instant Reservation — Verified Galle Partner Stays</h3>
+            <div style={{ display: "flex", gap: "12px", flexWrap: "wrap" }}>
+              {dbAccommodations.map((stay) => (
+                <button
+                  key={stay._id || stay.id}
+                  type="button"
+                  className="details-btn"
+                  onClick={() => {
+                    if (!user) {
+                      showToast("🔐 Please Sign In to book a stay", "info");
+                      setIsAuthOpen(true);
+                    } else {
+                      setBookingStay(stay);
+                    }
+                  }}
+                >
+                  📅 Book {stay.name} ({stay.priceDisplay})
+                </button>
+              ))}
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* SECTION 03: PERSONALIZED TRIP PLANNER */}
       <TripPlanner
         destinations={visitingPlacesList}
         customTrip={customTrip}
@@ -1211,18 +1209,13 @@ function App() {
         onSelectItinerary={setActiveItinerary}
       />
 
-      {/* Save Current Itinerary Bar */}
       {activeItinerary.length > 0 && (
         <div className="save-plan-bar">
           <div>
             <strong>Current Itinerary Ready ({activeItinerary.length} stops)</strong>
-            <span>Save this plan to MongoDB to reopen, edit, or view on map anytime.</span>
+            <span>Save this plan to your account to reopen or edit anytime.</span>
           </div>
-          <button
-            className="generate-btn"
-            style={{ width: "auto" }}
-            onClick={handleSavePlan}
-          >
+          <button className="generate-btn" style={{ width: "auto" }} onClick={handleSavePlan}>
             💾 Save Travel Plan
           </button>
         </div>
@@ -1230,32 +1223,60 @@ function App() {
 
       {/* SECTION 04: INTERACTIVE ROUTE MAP */}
       <GalleMap
-        destinations={
-          selectedStay
-            ? [...visitingPlacesList, selectedStay]
-            : visitingPlacesList
-        }
-        activeItinerary={
-          selectedStay
-            ? [...activeItinerary, selectedStay]
-            : activeItinerary
-        }
+        destinations={selectedStay ? [...visitingPlacesList, selectedStay] : visitingPlacesList}
+        activeItinerary={selectedStay ? [...activeItinerary, selectedStay] : activeItinerary}
       />
 
-      {/* SECTION 05: SAVED & EDITABLE TRAVEL PLANS */}
+      {/* SECTION 05: USER DASHBOARD (SAVED PLANS & BOOKINGS) */}
       <section className="saved-section" id="saved">
         <div className="planner-heading">
-          <span className="section-label">05 • SAVE & EDIT PLANS</span>
-          <h2>Saved Travel Plans</h2>
+          <span className="section-label">05 • PERSONAL TRAVEL DASHBOARD</span>
+          <h2>Your Saved Plans & Accommodation Bookings</h2>
           <p>
-            Reopen any saved itinerary from MongoDB to edit attractions, adjust
-            preferences, or view the route on the map.
+            {user
+              ? `Signed in as ${user.name} (${user.email})`
+              : "Sign in to sync your saved itineraries and reservation statuses across devices."}
           </p>
         </div>
 
+        {user && bookings.length > 0 && (
+          <div style={{ maxWidth: "1100px", margin: "0 auto 30px" }}>
+            <h3>📋 Your Accommodation Reservations</h3>
+            <div className="saved-grid">
+              {bookings.map((b) => (
+                <div className="saved-card" key={b._id}>
+                  <div className="saved-card-top">
+                    <h3>{b.accommodation?.name || "Galle Stay"}</h3>
+                    <small
+                      style={{
+                        fontWeight: "bold",
+                        color:
+                          b.status === "Confirmed"
+                            ? "#16a34a"
+                            : b.status === "Cancelled"
+                            ? "#dc2626"
+                            : "#d97706",
+                      }}
+                    >
+                      Status: {b.status}
+                    </small>
+                  </div>
+                  <p>
+                    Check-in: <strong>{b.checkIn}</strong> → Check-out: <strong>{b.checkOut}</strong> • {b.guests}{" "}
+                    Guests
+                  </p>
+                  <p>Total: LKR {b.totalPrice?.toLocaleString()}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
         {savedPlans.length === 0 ? (
           <p className="no-results">
-            No saved plans yet. Generate an itinerary above and click "Save Travel Plan".
+            {user
+              ? "No saved plans yet. Generate an itinerary above and click 'Save Travel Plan'."
+              : "Sign in to view and save your personal travel plans."}
           </p>
         ) : (
           <div className="saved-grid">
@@ -1267,16 +1288,10 @@ function App() {
                 </div>
                 <p>{plan.stops.map((s) => s.name).join(" → ")}</p>
                 <div className="saved-actions">
-                  <button
-                    className="details-btn"
-                    onClick={() => handleEditOrLoadPlan(plan)}
-                  >
+                  <button className="details-btn" onClick={() => handleEditOrLoadPlan(plan)}>
                     ✏️ Reopen & Edit Plan
                   </button>
-                  <button
-                    className="remove-stop-btn"
-                    onClick={() => handleDeletePlan(plan.id)}
-                  >
+                  <button className="remove-stop-btn" onClick={() => handleDeletePlan(plan.id)}>
                     Delete
                   </button>
                 </div>
@@ -1284,80 +1299,6 @@ function App() {
             ))}
           </div>
         )}
-      </section>
-
-      {/* Core Features Overview */}
-      <section className="features-section" id="features">
-        <div className="features-heading">
-          <span className="section-label">⚡ SMARTTRAVEL CORE ARCHITECTURE</span>
-          <h2>Built for Personalized Sri Lankan Travel</h2>
-          <p>
-            Combining budget, available time, interests, transport preference,
-            and route optimization in one unified MERN web platform.
-          </p>
-        </div>
-
-        <div className="features-grid">
-          <div className="feature-card">
-            <div className="feature-card-top">
-              <div className="feature-icon-box">🎯</div>
-              <span className="feature-num">01</span>
-            </div>
-            <h3>Personalized Recommendations</h3>
-            <p>
-              Filters and ranks Galle attractions and live searched places by
-              budget, trip duration, interests, and transport method.
-            </p>
-            <a href="#planner" className="feature-link">
-              Try Recommendations <span>→</span>
-            </a>
-          </div>
-
-          <div className="feature-card">
-            <div className="feature-card-top">
-              <div className="feature-icon-box">🗺️</div>
-              <span className="feature-num">02</span>
-            </div>
-            <h3>Intelligent Itinerary</h3>
-            <p>
-              Arranges attractions in a practical visiting sequence using
-              geographic distance, travel time, and visit duration.
-            </p>
-            <a href="#planner" className="feature-link">
-              Generate Schedule <span>→</span>
-            </a>
-          </div>
-
-          <div className="feature-card">
-            <div className="feature-card-top">
-              <div className="feature-icon-box">💰</div>
-              <span className="feature-num">03</span>
-            </div>
-            <h3>Travel Budget Estimation</h3>
-            <p>
-              Provides an itemized cost breakdown across stays, transport,
-              entrance fees, food, and miscellaneous expenses.
-            </p>
-            <a href="#planner" className="feature-link">
-              Estimate Budget <span>→</span>
-            </a>
-          </div>
-
-          <div className="feature-card">
-            <div className="feature-card-top">
-              <div className="feature-icon-box">📍</div>
-              <span className="feature-num">04</span>
-            </div>
-            <h3>Interactive Map & Weather</h3>
-            <p>
-              Visualizes numbered route pins on Leaflet OpenStreetMap and
-              supports weather-aware indoor alternatives.
-            </p>
-            <a href="#map" className="feature-link">
-              Open Route Map <span>→</span>
-            </a>
-          </div>
-        </div>
       </section>
 
       {/* Footer */}
@@ -1369,39 +1310,17 @@ function App() {
               Smart<span>Travel</span>
             </a>
             <p>
-              Personalized Sri Lankan travel planning web application. Initial
-              pilot focused on Galle City and nearby attractions with expandable
-              nationwide coverage.
+              Full-stack MERN personalized travel planning platform with Role-Based Access Control,
+              live OpenStreetMap integration, and budget estimation.
             </p>
             <span className="pilot-badge">🇱🇰 Pilot Area: Galle, Sri Lanka</span>
           </div>
-
-          <div className="footer-links-group">
-            <h4>Core Modules</h4>
-            <a href="#explore">Visiting Places</a>
-            <a href="#stays">Accommodations</a>
-            <a href="#planner">Itinerary & Budget</a>
-            <a href="#map">Interactive Route Map</a>
-            <a href="#saved">Saved & Editable Plans</a>
-          </div>
-
-          <div className="footer-links-group">
-            <h4>Visiting Categories</h4>
-            <a href="#explore" onClick={() => setCategory("Historical")}>Historical</a>
-            <a href="#explore" onClick={() => setCategory("Beach")}>Beaches</a>
-            <a href="#explore" onClick={() => setCategory("Cultural")}>Cultural</a>
-            <a href="#explore" onClick={() => setCategory("Nature")}>Nature</a>
-            <a href="#explore" onClick={() => setCategory("Adventure")}>Adventure</a>
-          </div>
         </div>
-
         <div className="footer-bottom">
           <span className="copyright">
-            © 2026 SmartTravel • Full-Stack MERN Edition (Galle Pilot). All rights reserved.
+            © 2026 SmartTravel • Final Year Project Edition (Galle Pilot). All rights reserved.
           </span>
-          <a href="#home" className="back-to-top-btn">
-            ↑ Back to Top
-          </a>
+          <a href="#home" className="back-to-top-btn">↑ Back to Top</a>
         </div>
       </footer>
     </div>
