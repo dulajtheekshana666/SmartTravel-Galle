@@ -2,6 +2,7 @@ import mongoose from "mongoose";
 
 const savedPlanSchema = new mongoose.Schema(
   {
+    user: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: false },
     name: { type: String, required: true },
     createdAt: { type: String, required: true },
     budget: { type: Number, default: 25000 },

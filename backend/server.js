@@ -6,6 +6,9 @@ import dotenv from "dotenv";
 import Destination from "./models/Destination.js";
 import Accommodation from "./models/Accommodation.js";
 import SavedPlan from "./models/SavedPlan.js";
+import Booking from "./models/Booking.js";
+import authRoutes from "./routes/authRoutes.js";
+import { protect, adminOnly } from "./middleware/authMiddleware.js";
 
 dotenv.config();
 
@@ -16,22 +19,23 @@ app.use(express.json());
 const PORT = process.env.PORT || 5000;
 const MONGO_URI = process.env.MONGO_URI || "mongodb://127.0.0.1:27017/smarttravel";
 
-// Connect to MongoDB
 mongoose
   .connect(MONGO_URI)
   .then(() => console.log("✅ Connected to MongoDB (smarttravel)"))
   .catch((err) => console.error("❌ MongoDB Connection Error:", err.message));
 
-// Health Check Route
 app.get("/", (req, res) => {
   res.json({
     status: "SmartTravel Backend API Running",
     pilotArea: "Galle, Sri Lanka",
+    version: "2.0 - Authenticated & RBAC Enabled",
   });
 });
 
+// ================= AUTH & WISHLIST API =================
+app.use("/api/auth", authRoutes);
+
 // ================= DESTINATIONS API =================
-// GET all destinations (supports ?district=Galle&category=Beach)
 app.get("/api/destinations", async (req, res) => {
   try {
     const { district, category } = req.query;
@@ -46,11 +50,31 @@ app.get("/api/destinations", async (req, res) => {
   }
 });
 
-// POST add a new destination (Expandable to other districts)
-app.post("/api/destinations", async (req, res) => {
+// Admin Only: Add, Update, Delete Destination
+app.post("/api/destinations", protect, adminOnly, async (req, res) => {
   try {
     const created = await Destination.create(req.body);
     res.status(201).json(created);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.put("/api/destinations/:id", protect, adminOnly, async (req, res) => {
+  try {
+    const updated = await Destination.findByIdAndUpdate(req.params.id, req.body, {
+      new: true,
+    });
+    res.json(updated);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.delete("/api/destinations/:id", protect, adminOnly, async (req, res) => {
+  try {
+    await Destination.findByIdAndDelete(req.params.id);
+    res.json({ message: "Destination deleted" });
   } catch (err) {
     res.status(400).json({ error: err.message });
   }
@@ -71,7 +95,8 @@ app.get("/api/accommodations", async (req, res) => {
   }
 });
 
-app.post("/api/accommodations", async (req, res) => {
+// Admin Only: Add, Update, Delete Accommodation
+app.post("/api/accommodations", protect, adminOnly, async (req, res) => {
   try {
     const created = await Accommodation.create(req.body);
     res.status(201).json(created);
@@ -80,28 +105,9 @@ app.post("/api/accommodations", async (req, res) => {
   }
 });
 
-// ================= SAVED PLANS API =================
-app.get("/api/plans", async (req, res) => {
+app.put("/api/accommodations/:id", protect, adminOnly, async (req, res) => {
   try {
-    const plans = await SavedPlan.find().sort({ createdAt: -1 });
-    res.json(plans);
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-app.post("/api/plans", async (req, res) => {
-  try {
-    const plan = await SavedPlan.create(req.body);
-    res.status(201).json(plan);
-  } catch (err) {
-    res.status(400).json({ error: err.message });
-  }
-});
-
-app.put("/api/plans/:id", async (req, res) => {
-  try {
-    const updated = await SavedPlan.findByIdAndUpdate(req.params.id, req.body, {
+    const updated = await Accommodation.findByIdAndUpdate(req.params.id, req.body, {
       new: true,
     });
     res.json(updated);
@@ -110,10 +116,87 @@ app.put("/api/plans/:id", async (req, res) => {
   }
 });
 
-app.delete("/api/plans/:id", async (req, res) => {
+app.delete("/api/accommodations/:id", protect, adminOnly, async (req, res) => {
   try {
-    await SavedPlan.findByIdAndDelete(req.params.id);
+    await Accommodation.findByIdAndDelete(req.params.id);
+    res.json({ message: "Accommodation deleted" });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+// ================= SAVED PLANS API (User-Protected) =================
+app.get("/api/plans", protect, async (req, res) => {
+  try {
+    const plans = await SavedPlan.find({ user: req.user._id }).sort({ createdAt: -1 });
+    res.json(plans);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post("/api/plans", protect, async (req, res) => {
+  try {
+    const plan = await SavedPlan.create({ ...req.body, user: req.user._id });
+    res.status(201).json(plan);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.put("/api/plans/:id", protect, async (req, res) => {
+  try {
+    const updated = await SavedPlan.findOneAndUpdate(
+      { _id: req.params.id, user: req.user._id },
+      req.body,
+      { new: true }
+    );
+    res.json(updated);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.delete("/api/plans/:id", protect, async (req, res) => {
+  try {
+    await SavedPlan.findOneAndDelete({ _id: req.params.id, user: req.user._id });
     res.json({ message: "Plan deleted" });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+// ================= BOOKINGS API =================
+app.get("/api/bookings", protect, async (req, res) => {
+  try {
+    const query = req.user.role === "admin" ? {} : { user: req.user._id };
+    const bookings = await Booking.find(query)
+      .populate("accommodation", "name location priceDisplay image")
+      .populate("user", "name email")
+      .sort({ createdAt: -1 });
+    res.json(bookings);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post("/api/bookings", protect, async (req, res) => {
+  try {
+    const booking = await Booking.create({ ...req.body, user: req.user._id });
+    res.status(201).json(booking);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.put("/api/bookings/:id/status", protect, adminOnly, async (req, res) => {
+  try {
+    const updated = await Booking.findByIdAndUpdate(
+      req.params.id,
+      { status: req.body.status },
+      { new: true }
+    );
+    res.json(updated);
   } catch (err) {
     res.status(400).json({ error: err.message });
   }
