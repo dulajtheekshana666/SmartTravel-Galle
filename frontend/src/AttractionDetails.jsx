@@ -169,23 +169,21 @@ function AttractionDetails({ place, onBack, onAddToTrip, user, apiBase, onOpenAu
         ← Back to Explore
       </button>
 
-      {/* Main Details Card */}
+      {/* Main Details Card (Responsive Grid) */}
       <div
-        className="destination-card"
+        className="destination-card details-main-grid"
         style={{
-          display: "grid",
-          gridTemplateColumns: "1.15fr 1fr",
-          gap: "28px",
-          padding: "24px",
+          padding: "20px",
           alignItems: "start",
         }}
       >
         {/* Left: Main Active Photo + Thumbnail Strip */}
         <div>
           <div
+            className="details-main-photo"
             style={{
               width: "100%",
-              height: "390px",
+              height: "360px",
               borderRadius: "16px",
               overflow: "hidden",
               position: "relative",
@@ -232,7 +230,7 @@ function AttractionDetails({ place, onBack, onAddToTrip, user, apiBase, onOpenAu
               style={{
                 display: "grid",
                 gridTemplateColumns: "repeat(4, 1fr)",
-                gap: "10px",
+                gap: "8px",
               }}
             >
               {galleryPhotos.map((imgUrl, idx) => (
@@ -240,7 +238,7 @@ function AttractionDetails({ place, onBack, onAddToTrip, user, apiBase, onOpenAu
                   key={idx}
                   onClick={() => setActivePhoto(imgUrl)}
                   style={{
-                    height: "76px",
+                    height: "68px",
                     borderRadius: "10px",
                     overflow: "hidden",
                     cursor: "pointer",
@@ -288,10 +286,11 @@ function AttractionDetails({ place, onBack, onAddToTrip, user, apiBase, onOpenAu
             </span>
           </div>
 
-          <h1 style={{ fontSize: "2rem", margin: 0 }}>{place.name}</h1>
+          <h1 style={{ fontSize: "1.8rem", margin: 0 }}>{place.name}</h1>
           <p style={{ lineHeight: 1.7, opacity: 0.9 }}>{place.description}</p>
 
           <div
+            className="details-stats-grid"
             style={{
               display: "grid",
               gridTemplateColumns: "1fr 1fr",
@@ -337,7 +336,7 @@ function AttractionDetails({ place, onBack, onAddToTrip, user, apiBase, onOpenAu
           </div>
 
           {/* Action Buttons */}
-          <div style={{ display: "flex", gap: "12px", marginTop: "16px" }}>
+          <div className="card-action-row" style={{ display: "flex", gap: "12px", marginTop: "16px" }}>
             <button
               type="button"
               className="generate-btn"
@@ -362,7 +361,7 @@ function AttractionDetails({ place, onBack, onAddToTrip, user, apiBase, onOpenAu
       {/* Verified Traveller Reviews & Ratings Section */}
       <div
         className="destination-card"
-        style={{ marginTop: "28px", padding: "24px" }}
+        style={{ marginTop: "28px", padding: "20px" }}
       >
         <div
           style={{
@@ -375,12 +374,12 @@ function AttractionDetails({ place, onBack, onAddToTrip, user, apiBase, onOpenAu
           }}
         >
           <div>
-            <h2 style={{ margin: 0 }}>⭐ Verified Traveller Reviews & Ratings</h2>
+            <h2 style={{ margin: 0, fontSize: "1.35rem" }}>⭐ Verified Traveller Reviews & Ratings</h2>
             <small style={{ opacity: 0.8 }}>
               Share your experience at {place.name} to help fellow travellers in Galle.
             </small>
           </div>
-          <div style={{ fontSize: "1.1rem", fontWeight: "bold", color: "#eab308" }}>
+          <div style={{ fontSize: "1rem", fontWeight: "bold", color: "#eab308" }}>
             {reviews.length > 0
               ? `Average: ${averageRating} ★ (${reviews.length} verified)`
               : "No reviews yet — be the first!"}
@@ -402,7 +401,7 @@ function AttractionDetails({ place, onBack, onAddToTrip, user, apiBase, onOpenAu
               marginBottom: "22px",
             }}
           >
-            <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
               <strong>Your Rating:</strong>
               {[1, 2, 3, 4, 5].map((star) => (
                 <button
@@ -435,6 +434,7 @@ function AttractionDetails({ place, onBack, onAddToTrip, user, apiBase, onOpenAu
                 borderRadius: "10px",
                 border: "1px solid rgba(148, 163, 184, 0.35)",
                 fontFamily: "inherit",
+                boxSizing: "border-box",
               }}
             />
 
@@ -494,6 +494,8 @@ function AttractionDetails({ place, onBack, onAddToTrip, user, apiBase, onOpenAu
                     display: "flex",
                     justifyContent: "space-between",
                     alignItems: "center",
+                    flexWrap: "wrap",
+                    gap: "6px",
                     marginBottom: "6px",
                   }}
                 >
