@@ -2,28 +2,71 @@ import { useState } from "react";
 
 export function AuthModal({ isOpen, onClose, onAuthSuccess, apiBase }) {
   const [isRegister, setIsRegister] = useState(false);
+  const [otpStep, setOtpStep] = useState(false);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [otp, setOtp] = useState("");
+  const [infoMsg, setInfoMsg] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
   if (!isOpen) return null;
 
-  const handleSubmit = async (e) => {
+  const resetStates = () => {
+    setOtpStep(false);
+    setOtp("");
+    setError("");
+    setInfoMsg("");
+  };
+
+  const handleSendOtpOrLogin = async (e) => {
+    e.preventDefault();
+    setLoading(true);
+    setError("");
+    setInfoMsg("");
+    try {
+      if (isRegister) {
+        const res = await fetch(`${apiBase}/auth/send-otp`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name, email, password }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Failed to send verification code");
+        setOtpStep(true);
+        setInfoMsg(data.message || `We sent a 6-digit code to ${email}`);
+      } else {
+        const res = await fetch(`${apiBase}/auth/login`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email, password }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Invalid credentials");
+        onAuthSuccess(data);
+        onClose();
+      }
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleVerifyOtp = async (e) => {
     e.preventDefault();
     setLoading(true);
     setError("");
     try {
-      const endpoint = isRegister ? "/auth/register" : "/auth/login";
-      const body = isRegister ? { name, email, password } : { email, password };
-      const res = await fetch(`${apiBase}${endpoint}`, {
+      const res = await fetch(`${apiBase}/auth/verify-otp`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
+        body: JSON.stringify({ email, otp }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Authentication failed");
+      if (!res.ok) throw new Error(data.error || "Verification failed");
+      resetStates();
       onAuthSuccess(data);
       onClose();
     } catch (err) {
@@ -37,57 +80,121 @@ export function AuthModal({ isOpen, onClose, onAuthSuccess, apiBase }) {
     <div style={overlayStyle}>
       <div style={modalBoxStyle}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "16px" }}>
-          <h3 style={{ margin: 0 }}>{isRegister ? "Create SmartTravel Account" : "Welcome Back"}</h3>
-          <button onClick={onClose} style={closeBtnStyle}>✕</button>
+          <h3 style={{ margin: 0 }}>
+            {otpStep
+              ? "📧 Verify Your Email"
+              : isRegister
+              ? "Create SmartTravel Account"
+              : "Welcome Back"}
+          </h3>
+          <button
+            onClick={() => {
+              resetStates();
+              onClose();
+            }}
+            style={closeBtnStyle}
+          >
+            ✕
+          </button>
         </div>
 
         {error && <div style={errorBannerStyle}>⚠️ {error}</div>}
+        {infoMsg && <div style={infoBannerStyle}>📩 {infoMsg}</div>}
 
-        <form onSubmit={handleSubmit} style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
-          {isRegister && (
+        {otpStep ? (
+          <form onSubmit={handleVerifyOtp} style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
+            <p style={{ fontSize: "0.85rem", color: "#475569", margin: 0 }}>
+              Enter the 6-digit verification code sent to <strong>{email}</strong>:
+            </p>
             <input
               type="text"
-              placeholder="Full Name"
+              maxLength={6}
+              placeholder="Enter 6-digit code (e.g. 482910)"
               required
-              value={name}
-              onChange={(e) => setName(e.target.value)}
+              value={otp}
+              onChange={(e) => setOtp(e.target.value.replace(/\D/g, ""))}
+              style={{
+                ...inputStyle,
+                textAlign: "center",
+                fontSize: "1.3rem",
+                letterSpacing: "6px",
+                fontWeight: "bold",
+              }}
+            />
+            <button type="submit" className="generate-btn" disabled={loading}>
+              {loading ? "Verifying Code..." : "✅ Verify & Create Account"}
+            </button>
+            <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.85rem" }}>
+              <button
+                type="button"
+                onClick={resetStates}
+                style={{ background: "none", border: "none", color: "#64748b", cursor: "pointer" }}
+              >
+                ← Change Email
+              </button>
+              <button
+                type="button"
+                onClick={handleSendOtpOrLogin}
+                disabled={loading}
+                style={{ background: "none", border: "none", color: "#0284c7", fontWeight: "bold", cursor: "pointer" }}
+              >
+                Resend Code
+              </button>
+            </div>
+          </form>
+        ) : (
+          <form onSubmit={handleSendOtpOrLogin} style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
+            {isRegister && (
+              <input
+                type="text"
+                placeholder="Full Name"
+                required
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                style={inputStyle}
+              />
+            )}
+            <input
+              type="email"
+              placeholder="Real Email Address (we will send a code)"
+              required
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
               style={inputStyle}
             />
-          )}
-          <input
-            type="email"
-            placeholder="Email Address (e.g. admin@smarttravel.lk)"
-            required
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            style={inputStyle}
-          />
-          <input
-            type="password"
-            placeholder="Password"
-            required
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            style={inputStyle}
-          />
-          <button type="submit" className="generate-btn" disabled={loading}>
-            {loading ? "Please wait..." : isRegister ? "Register Account" : "Sign In"}
-          </button>
-        </form>
+            <input
+              type="password"
+              placeholder="Password (min 6 characters)"
+              required
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              style={inputStyle}
+            />
+            <button type="submit" className="generate-btn" disabled={loading}>
+              {loading
+                ? "Please wait..."
+                : isRegister
+                ? "Send Verification Code →"
+                : "Sign In"}
+            </button>
+          </form>
+        )}
 
-        <p style={{ marginTop: "14px", fontSize: "0.9rem", textAlign: "center" }}>
-          {isRegister ? "Already have an account?" : "New to SmartTravel?"}{" "}
-          <button
-            type="button"
-            onClick={() => {
-              setIsRegister(!isRegister);
-              setError("");
-            }}
-            style={{ background: "none", border: "none", color: "#0284c7", fontWeight: "bold", cursor: "pointer" }}
-          >
-            {isRegister ? "Sign In" : "Create Account"}
-          </button>
-        </p>
+        {!otpStep && (
+          <p style={{ marginTop: "14px", fontSize: "0.9rem", textAlign: "center" }}>
+            {isRegister ? "Already have an account?" : "New to SmartTravel?"}{" "}
+            <button
+              type="button"
+              onClick={() => {
+                setIsRegister(!isRegister);
+                resetStates();
+              }}
+              style={{ background: "none", border: "none", color: "#0284c7", fontWeight: "bold", cursor: "pointer" }}
+            >
+              {isRegister ? "Sign In" : "Create Account"}
+            </button>
+          </p>
+        )}
       </div>
     </div>
   );
@@ -135,7 +242,7 @@ export function BookingModal({ stay, user, onClose, onBookingCreated, apiBase })
         }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Booking failed (Note: Only DB-verified stays can be booked)");
+      if (!res.ok) throw new Error(data.error || "Booking failed");
       onBookingCreated(data);
       onClose();
     } catch (err) {
@@ -196,7 +303,7 @@ export function AdminDashboardModal({
   onDataUpdated,
   showToast,
 }) {
-  const [activeTab, setActiveTab] = useState("bookings");
+  const [activeTab, setActiveTab] = useState("analytics");
   const [placeForm, setPlaceForm] = useState({
     name: "",
     category: "Historical",
@@ -210,6 +317,15 @@ export function AdminDashboardModal({
   });
 
   if (!isOpen || user?.role !== "admin") return null;
+
+  const confirmedRevenue = bookings
+    .filter((b) => b.status === "Confirmed")
+    .reduce((sum, b) => sum + (b.totalPrice || 0), 0);
+
+  const categoryCounts = destinations.reduce((acc, d) => {
+    acc[d.category] = (acc[d.category] || 0) + 1;
+    return acc;
+  }, {});
 
   const handleAddPlace = async (e) => {
     e.preventDefault();
@@ -272,13 +388,19 @@ export function AdminDashboardModal({
 
   return (
     <div style={overlayStyle}>
-      <div style={{ ...modalBoxStyle, maxWidth: "780px", maxHeight: "85vh", overflowY: "auto" }}>
+      <div style={{ ...modalBoxStyle, maxWidth: "820px", maxHeight: "85vh", overflowY: "auto" }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "16px" }}>
-          <h3 style={{ margin: 0 }}>🛡️ SmartTravel Admin Control Panel</h3>
+          <h3 style={{ margin: 0 }}>🛡️ SmartTravel Admin Control & Analytics Panel</h3>
           <button onClick={onClose} style={closeBtnStyle}>✕</button>
         </div>
 
         <div style={{ display: "flex", gap: "8px", marginBottom: "18px", flexWrap: "wrap" }}>
+          <button
+            className={activeTab === "analytics" ? "category active-category" : "category"}
+            onClick={() => setActiveTab("analytics")}
+          >
+            📊 System Analytics
+          </button>
           <button
             className={activeTab === "bookings" ? "category active-category" : "category"}
             onClick={() => setActiveTab("bookings")}
@@ -298,6 +420,49 @@ export function AdminDashboardModal({
             📍 Manage DB Places ({destinations.length})
           </button>
         </div>
+
+        {activeTab === "analytics" && (
+          <div>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: "12px", marginBottom: "20px" }}>
+              <div style={kpiCardStyle}>
+                <small>📍 DB Destinations</small>
+                <h2 style={{ margin: "6px 0 0", color: "#0284c7" }}>{destinations.length}</h2>
+              </div>
+              <div style={kpiCardStyle}>
+                <small>🏨 Partner Stays</small>
+                <h2 style={{ margin: "6px 0 0", color: "#7c3aed" }}>{accommodations?.length || 0}</h2>
+              </div>
+              <div style={kpiCardStyle}>
+                <small>📅 Total Bookings</small>
+                <h2 style={{ margin: "6px 0 0", color: "#d97706" }}>{bookings.length}</h2>
+              </div>
+              <div style={kpiCardStyle}>
+                <small>💰 Confirmed Revenue</small>
+                <h2 style={{ margin: "6px 0 0", color: "#16a34a", fontSize: "1.2rem" }}>
+                  LKR {confirmedRevenue.toLocaleString()}
+                </h2>
+              </div>
+            </div>
+
+            <h4 style={{ marginBottom: "10px" }}>🗂️ Destination Distribution by Category</h4>
+            <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+              {Object.entries(categoryCounts).map(([cat, count]) => {
+                const pct = Math.round((count / Math.max(1, destinations.length)) * 100);
+                return (
+                  <div key={cat}>
+                    <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.85rem", marginBottom: "4px" }}>
+                      <strong>{cat}</strong>
+                      <span>{count} places ({pct}%)</span>
+                    </div>
+                    <div style={{ height: "8px", borderRadius: "99px", background: "#e2e8f0", overflow: "hidden" }}>
+                      <div style={{ width: `${pct}%`, height: "100%", background: "#0284c7" }} />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         {activeTab === "bookings" && (
           <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
@@ -473,6 +638,22 @@ const errorBannerStyle = {
   color: "#b91c1c",
   fontSize: "0.85rem",
   marginBottom: "12px",
+};
+
+const infoBannerStyle = {
+  padding: "10px",
+  borderRadius: "8px",
+  backgroundColor: "#e0f2fe",
+  color: "#0369a1",
+  fontSize: "0.85rem",
+  marginBottom: "12px",
+};
+
+const kpiCardStyle = {
+  padding: "14px",
+  borderRadius: "12px",
+  background: "#f8fafc",
+  border: "1px solid #e2e8f0",
 };
 
 const listItemStyle = {
