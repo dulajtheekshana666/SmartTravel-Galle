@@ -10,6 +10,8 @@ import Booking from "./models/Booking.js";
 import authRoutes from "./routes/authRoutes.js";
 import { protect, adminOnly } from "./middleware/authMiddleware.js";
 
+import Review from "./models/Review.js";
+
 dotenv.config();
 
 const app = express();
@@ -197,6 +199,72 @@ app.put("/api/bookings/:id/status", protect, adminOnly, async (req, res) => {
       { new: true }
     );
     res.json(updated);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+// ================= VERIFIED REVIEWS & RATINGS API =================
+app.get("/api/reviews/:placeId", async (req, res) => {
+  try {
+    const reviews = await Review.find({ placeId: req.params.placeId }).sort({
+      createdAt: -1,
+    });
+    const count = reviews.length;
+    const averageRating =
+      count > 0
+        ? Number(
+            (reviews.reduce((sum, r) => sum + r.rating, 0) / count).toFixed(1)
+          )
+        : 0;
+
+    res.json({ reviews, averageRating, count });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post("/api/reviews", protect, async (req, res) => {
+  try {
+    const { placeId, placeName, rating, comment } = req.body;
+    if (!placeId || !placeName || !rating || !comment?.trim()) {
+      return res.status(400).json({ error: "Rating and review comment are required." });
+    }
+
+    // Upsert: update user's existing review for this place or create a new one
+    const review = await Review.findOneAndUpdate(
+      { placeId, user: req.user._id },
+      {
+        placeId,
+        placeName,
+        user: req.user._id,
+        userName: req.user.name,
+        rating: Number(rating),
+        comment: comment.trim(),
+      },
+      { new: true, upsert: true, setDefaultsOnInsert: true }
+    );
+
+    res.status(201).json(review);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.delete("/api/reviews/:id", protect, async (req, res) => {
+  try {
+    const review = await Review.findById(req.params.id);
+    if (!review) return res.status(404).json({ error: "Review not found" });
+
+    if (
+      review.user.toString() !== req.user._id.toString() &&
+      req.user.role !== "admin"
+    ) {
+      return res.status(403).json({ error: "Not authorized to delete this review" });
+    }
+
+    await review.deleteOne();
+    res.json({ message: "Review deleted" });
   } catch (err) {
     res.status(400).json({ error: err.message });
   }
