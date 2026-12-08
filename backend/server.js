@@ -21,18 +21,28 @@ app.use(express.json());
 const PORT = process.env.PORT || 5000;
 const MONGO_URI = process.env.MONGO_URI || "mongodb://127.0.0.1:27017/smarttravel";
 
-mongoose
-  .connect(MONGO_URI)
-  .then(() => console.log("✅ Connected to MongoDB (smarttravel)"))
-  .catch((err) => console.error("❌ MongoDB Connection Error:", err.message));
-
-app.get("/", (req, res) => {
-  res.json({
-    status: "SmartTravel Backend API Running",
-    pilotArea: "Galle, Sri Lanka",
-    version: "2.0 - Authenticated & RBAC Enabled",
+// Serverless-safe MongoDB connection caching
+let isConnected = false;
+async function connectDB() {
+  if (isConnected && mongoose.connection.readyState === 1) return;
+  await mongoose.connect(MONGO_URI, {
+    serverSelectionTimeoutMS: 10000,
   });
+  isConnected = true;
+  console.log("✅ Connected to MongoDB (smarttravel)");
+}
+
+// Ensure DB is connected before every API request
+app.use(async (req, res, next) => {
+  try {
+    await connectDB();
+    next();
+  } catch (err) {
+    console.error("❌ MongoDB Connection Error:", err.message);
+    res.status(500).json({ error: "Database connection failed: " + err.message });
+  }
 });
+
 
 // ================= AUTH & WISHLIST API =================
 app.use("/api/auth", authRoutes);
